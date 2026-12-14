@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { callApi } from '@/services/api';
 import { User } from '@/types';
 import { useSocket } from './SocketContext';
 
@@ -50,10 +51,11 @@ interface CallContextValue {
 
 const CallContext = createContext<CallContextValue | undefined>(undefined);
 
-const ICE_SERVERS: RTCIceServer[] = [
+const FALLBACK_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 function startRingtone(mode: 'incoming' | 'outgoing'): () => void {
@@ -63,7 +65,9 @@ function startRingtone(mode: 'incoming' | 'outgoing'): () => void {
   const playTone = (freq1: number, freq2: number, durationMs: number) => {
     try {
       if (!ctx) {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         ctx = new AudioCtx();
       }
@@ -121,7 +125,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const pendingOfferRef = useRef<RTCSessionDescriptionInit | null>(null);
-  const remoteIceQueueRef = useRef<RTCIceCandidateInit[]>([]);
+  const pendingIceByCallIdRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const iceRestartedRef = useRef<boolean>(false);
   const stopToneRef = useRef<(() => void) | null>(null);
   const ringTimeoutRef = useRef<number | null>(null);
 
@@ -137,6 +142,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const cleanupCall = useCallback(() => {
+    const activeId = callRef.current?.callId;
     if (stopToneRef.current) {
       stopToneRef.current();
       stopToneRef.current = null;
@@ -149,6 +155,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
       pcRef.current.onconnectionstatechange = null;
+      pcRef.current.oniceconnectionstatechange = null;
       pcRef.current.close();
       pcRef.current = null;
     }
@@ -161,7 +168,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStreamRef.current = null;
     }
     pendingOfferRef.current = null;
-    remoteIceQueueRef.current = [];
+    iceRestartedRef.current = false;
+    if (activeId) {
+      pendingIceByCallIdRef.current.delete(activeId);
+    }
     setLocalStream(null);
     setRemoteStream(null);
     setElapsedSeconds(0);
@@ -169,22 +179,69 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     queryClient.invalidateQueries({ queryKey: ['calls'] });
   }, [queryClient, updateCallState]);
 
-  const flushIceQueue = useCallback(async (pc: RTCPeerConnection) => {
-    const queue = remoteIceQueueRef.current.splice(0, remoteIceQueueRef.current.length);
-    for (const cand of queue) {
+  const flushIceQueue = useCallback(async (pc: RTCPeerConnection, callId: string) => {
+    const queue = pendingIceByCallIdRef.current.get(callId);
+    if (!queue) return;
+    while (queue.length > 0 && pc.remoteDescription) {
+      const cand = queue.shift();
+      if (!cand) continue;
       try {
         await pc.addIceCandidate(new RTCIceCandidate(cand));
       } catch {
-        // Ignore stale candidate
+        // Ignore stale ICE candidate
       }
+    }
+    if (queue.length === 0) {
+      pendingIceByCallIdRef.current.delete(callId);
     }
   }, []);
 
+  const loadIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
+    try {
+      const fetched = await Promise.race<RTCIceServer[]>([
+        callApi.getIceServers(),
+        new Promise<RTCIceServer[]>((resolve) =>
+          window.setTimeout(() => resolve(FALLBACK_ICE_SERVERS), 2000)
+        ),
+      ]);
+      return fetched.length > 0 ? fetched : FALLBACK_ICE_SERVERS;
+    } catch {
+      return FALLBACK_ICE_SERVERS;
+    }
+  }, []);
+
+  const markCallConnected = useCallback(() => {
+    if (stopToneRef.current) {
+      stopToneRef.current();
+      stopToneRef.current = null;
+    }
+    if (ringTimeoutRef.current) {
+      window.clearTimeout(ringTimeoutRef.current);
+      ringTimeoutRef.current = null;
+    }
+    updateCallState((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: 'connected',
+            connectedAt: prev.connectedAt || Date.now(),
+          }
+        : null
+    );
+  }, [updateCallState]);
+
   const createPeerConnection = useCallback(
-    (callId: string, peerId: string) => {
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    (callId: string, peerId: string, iceServers: RTCIceServer[]) => {
+      const pc = new RTCPeerConnection({
+        iceServers,
+        iceCandidatePoolSize: 4,
+      });
       const inboundStream = new MediaStream();
       setRemoteStream(inboundStream);
+
+      const syncInboundStream = () => {
+        setRemoteStream(new MediaStream(inboundStream.getTracks()));
+      };
 
       pc.onicecandidate = (event) => {
         if (event.candidate && socket) {
@@ -197,36 +254,44 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          event.streams[0].getTracks().forEach((track) => {
-            if (!inboundStream.getTracks().some((t) => t.id === track.id)) {
-              inboundStream.addTrack(track);
-            }
-          });
-        } else if (!inboundStream.getTracks().some((t) => t.id === event.track.id)) {
-          inboundStream.addTrack(event.track);
+        const tracksToAdd =
+          event.streams && event.streams[0] ? event.streams[0].getTracks() : [event.track];
+        for (const track of tracksToAdd) {
+          if (!inboundStream.getTracks().some((t) => t.id === track.id)) {
+            inboundStream.addTrack(track);
+            track.onunmute = syncInboundStream;
+            track.onended = syncInboundStream;
+          }
         }
-        setRemoteStream(new MediaStream(inboundStream.getTracks()));
+        syncInboundStream();
       };
 
-      pc.onconnectionstatechange = () => {
-        const state = pc.connectionState;
-        if (state === 'connected') {
-          if (stopToneRef.current) {
-            stopToneRef.current();
-            stopToneRef.current = null;
+      const handleStateCheck = async () => {
+        const connState = pc.connectionState;
+        const iceState = pc.iceConnectionState;
+
+        if (connState === 'connected' || iceState === 'connected' || iceState === 'completed') {
+          markCallConnected();
+          return;
+        }
+
+        if (connState === 'failed' || iceState === 'failed') {
+          if (!iceRestartedRef.current && callRef.current?.direction === 'outgoing' && socket) {
+            iceRestartedRef.current = true;
+            try {
+              const offer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(offer);
+              socket.emit('call:renegotiate', {
+                callId,
+                targetUserId: peerId,
+                sdpOffer: offer,
+              });
+              return;
+            } catch {
+              // Fall through to failure cleanup
+            }
           }
-          updateCallState((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  status: 'connected',
-                  connectedAt: prev.connectedAt || Date.now(),
-                }
-              : null
-          );
-        } else if (state === 'failed') {
-          toast.error('Call connection failed');
+          toast.error('Call connection failed (network/NAT blocked peer-to-peer media)');
           if (socket && callRef.current) {
             socket.emit('call:end', { callId: callRef.current.callId });
           }
@@ -234,10 +299,17 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       };
 
+      pc.onconnectionstatechange = () => {
+        void handleStateCheck();
+      };
+      pc.oniceconnectionstatechange = () => {
+        void handleStateCheck();
+      };
+
       pcRef.current = pc;
       return pc;
     },
-    [cleanupCall, socket, updateCallState]
+    [cleanupCall, markCallConnected, socket]
   );
 
   const getMediaStream = useCallback(async (withVideo: boolean): Promise<MediaStream> => {
@@ -246,16 +318,26 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     try {
       return await navigator.mediaDevices.getUserMedia({
-        audio: true,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
         video: withVideo
           ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
           : false,
       });
     } catch (err) {
       if (withVideo) {
-        // Fallback to audio-only if camera unavailable or blocked
         toast.info('Camera unavailable; continuing with microphone only');
-        return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        return navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
       }
       throw err;
     }
@@ -274,22 +356,29 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const callId = crypto.randomUUID();
       try {
-        const stream = await getMediaStream(callType === 'video');
+        const [stream, iceServers] = await Promise.all([
+          getMediaStream(callType === 'video'),
+          loadIceServers(),
+        ]);
         localStreamRef.current = stream;
         setLocalStream(stream);
         const hasVideo = stream.getVideoTracks().length > 0;
 
-        const pc = createPeerConnection(callId, peer._id);
+        const pc = createPeerConnection(callId, peer._id, iceServers);
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
+        // If caller wants a video call but has no local camera, add recvonly video transceiver so callee can still send video
+        if (callType === 'video' && !hasVideo) {
+          pc.addTransceiver('video', { direction: 'recvonly' });
+        }
+
         const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
 
         const initialCall: ActiveCallState = {
           callId,
           conversationId,
           peer,
-          callType: hasVideo ? callType : 'voice',
+          callType,
           direction: 'outgoing',
           status: 'calling',
           startedAt: Date.now(),
@@ -313,28 +402,34 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }, 45000);
 
-        socket.emit(
-          'call:initiate',
-          {
-            callId,
-            conversationId,
-            calleeId: peer._id,
-            callType: hasVideo ? callType : 'voice',
-            sdpOffer: offer,
-          },
-          (res: { ok: boolean; error?: string }) => {
-            if (!res?.ok) {
-              toast.error(res?.error || 'Unable to start call');
-              cleanupCall();
-            }
-          }
-        );
+        // Emit call:initiate BEFORE setLocalDescription so callee has callId registered before ICE candidates arrive
+        const initiated = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+          socket.emit(
+            'call:initiate',
+            {
+              callId,
+              conversationId,
+              calleeId: peer._id,
+              callType,
+              sdpOffer: offer,
+            },
+            (res: { ok: boolean; error?: string }) => resolve(res || { ok: false })
+          );
+        });
+
+        if (!initiated.ok) {
+          toast.error(initiated.error || 'Unable to start call');
+          cleanupCall();
+          return;
+        }
+
+        await pc.setLocalDescription(offer);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : 'Could not access microphone/camera');
         cleanupCall();
       }
     },
-    [cleanupCall, createPeerConnection, getMediaStream, socket, updateCallState]
+    [cleanupCall, createPeerConnection, getMediaStream, loadIceServers, socket, updateCallState]
   );
 
   const acceptCall = useCallback(async () => {
@@ -347,19 +442,21 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      const stream = await getMediaStream(current.callType === 'video');
+      const [stream, iceServers] = await Promise.all([
+        getMediaStream(current.callType === 'video'),
+        loadIceServers(),
+      ]);
       localStreamRef.current = stream;
       setLocalStream(stream);
       const hasVideo = stream.getVideoTracks().length > 0;
 
-      const pc = createPeerConnection(current.callId, current.peer._id);
+      const pc = createPeerConnection(current.callId, current.peer._id, iceServers);
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
       await pc.setRemoteDescription(new RTCSessionDescription(pendingOfferRef.current));
-      await flushIceQueue(pc);
+      await flushIceQueue(pc, current.callId);
 
       const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
 
       updateCallState((prev) =>
         prev
@@ -372,11 +469,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : null
       );
 
+      // Emit call:accept BEFORE setLocalDescription so caller receives sdpAnswer before ICE candidates
       socket.emit('call:accept', {
         callId: current.callId,
         callerId: current.peer._id,
         sdpAnswer: answer,
       });
+
+      await pc.setLocalDescription(answer);
 
       socket.emit('call:media-state', {
         callId: current.callId,
@@ -390,7 +490,15 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       socket.emit('call:decline', { callId: current.callId, callerId: current.peer._id });
       cleanupCall();
     }
-  }, [cleanupCall, createPeerConnection, flushIceQueue, getMediaStream, socket, updateCallState]);
+  }, [
+    cleanupCall,
+    createPeerConnection,
+    flushIceQueue,
+    getMediaStream,
+    loadIceServers,
+    socket,
+    updateCallState,
+  ]);
 
   const declineCall = useCallback(() => {
     const current = callRef.current;
@@ -408,7 +516,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cleanupCall();
       return;
     }
-    if (current.direction === 'outgoing' && (current.status === 'calling' || current.status === 'ringing')) {
+    if (
+      current.direction === 'outgoing' &&
+      (current.status === 'calling' || current.status === 'ringing')
+    ) {
       socket.emit('call:cancel', { callId: current.callId, missed: false });
     } else if (current.direction === 'incoming' && current.status === 'incoming') {
       socket.emit('call:decline', { callId: current.callId, callerId: current.peer._id });
@@ -483,7 +594,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    // Upgrade voice call to video by adding a camera track and renegotiating
     try {
       const camStream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
@@ -492,9 +602,15 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       stream.addTrack(camTrack);
       setLocalStream(new MediaStream(stream.getTracks()));
 
-      const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      const videoSender = pc
+        .getSenders()
+        .find((s) => s.track?.kind === 'video' || (!s.track && pc.getTransceivers().some((t) => t.sender === s && t.receiver.track.kind === 'video')));
       if (videoSender) {
         await videoSender.replaceTrack(camTrack);
+        const transceiver = pc.getTransceivers().find((t) => t.sender === videoSender);
+        if (transceiver && transceiver.direction === 'recvonly') {
+          transceiver.direction = 'sendrecv';
+        }
       } else {
         pc.addTrack(camTrack, stream);
       }
@@ -596,7 +712,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     updateCallState((prev) => (prev ? { ...prev, minimized: !prev.minimized } : null));
   }, [updateCallState]);
 
-  // Call duration timer
   useEffect(() => {
     if (!call || (call.status !== 'connected' && call.status !== 'connecting')) {
       setElapsedSeconds(0);
@@ -609,7 +724,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.clearInterval(interval);
   }, [call?.status, call?.connectedAt]);
 
-  // Socket signaling listeners
   useEffect(() => {
     if (!socket) return;
 
@@ -625,7 +739,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       pendingOfferRef.current = payload.sdpOffer;
-      remoteIceQueueRef.current = [];
       updateCallState({
         callId: payload.callId,
         conversationId: payload.conversationId,
@@ -668,7 +781,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(payload.sdpAnswer));
-        await flushIceQueue(pc);
+        await flushIceQueue(pc, payload.callId);
         updateCallState((prev) =>
           prev ? { ...prev, status: 'connecting', connectedAt: Date.now() } : null
         );
@@ -685,28 +798,32 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const onCancelled = (payload: { callId: string }) => {
+      pendingIceByCallIdRef.current.delete(payload.callId);
       if (callRef.current?.callId !== payload.callId) return;
       toast.info('Call cancelled');
       cleanupCall();
     };
 
     const onEnded = (payload: { callId: string }) => {
+      pendingIceByCallIdRef.current.delete(payload.callId);
       if (callRef.current?.callId !== payload.callId) return;
       toast.info('Call ended');
       cleanupCall();
     };
 
     const onIceCandidate = async (payload: { callId: string; candidate: RTCIceCandidateInit }) => {
-      if (callRef.current?.callId !== payload.callId) return;
       const pc = pcRef.current;
-      if (!pc || !pc.remoteDescription) {
-        remoteIceQueueRef.current.push(payload.candidate);
+      const current = callRef.current;
+      if (!pc || !current || current.callId !== payload.callId || !pc.remoteDescription) {
+        const list = pendingIceByCallIdRef.current.get(payload.callId) || [];
+        list.push(payload.candidate);
+        pendingIceByCallIdRef.current.set(payload.callId, list);
         return;
       }
       try {
         await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
       } catch {
-        // Ignore ICE candidate errors
+        // Ignore stale ICE candidate
       }
     };
 
@@ -739,12 +856,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!current || current.callId !== payload.callId || !pc) return;
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(payload.sdpOffer));
+        await flushIceQueue(pc, payload.callId);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         if (payload.callType) {
-          updateCallState((prev) =>
-            prev ? { ...prev, callType: payload.callType! } : null
-          );
+          updateCallState((prev) => (prev ? { ...prev, callType: payload.callType! } : null));
         }
         socket.emit('call:renegotiate-answer', {
           callId: payload.callId,
@@ -765,6 +881,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!current || current.callId !== payload.callId || !pc) return;
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(payload.sdpAnswer));
+        await flushIceQueue(pc, payload.callId);
       } catch {
         // Ignore
       }

@@ -49,7 +49,7 @@ export const LoginPage: React.FC = () => {
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-[#3390EC] text-white shadow-lg shadow-[#3390EC]/25">
             <Send className="h-8 w-8 -translate-x-0.5 translate-y-0.5" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">Sign in to TeleClone</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Sign in to Msg One</h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
             Enter your email or username and password to continue
           </p>
@@ -110,7 +110,7 @@ export const LoginPage: React.FC = () => {
         </form>
 
         <p className="mt-6 text-center text-sm text-muted-foreground">
-          New to TeleClone?{' '}
+          New to Msg One?{' '}
           <Link to="/register" className="font-medium text-[#3390EC] hover:underline">
             Create an account
           </Link>

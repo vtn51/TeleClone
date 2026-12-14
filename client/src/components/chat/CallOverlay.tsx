@@ -41,27 +41,46 @@ export const CallOverlay: React.FC = () => {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = localStream || null;
+    const el = localVideoRef.current;
+    if (el) {
+      el.srcObject = localStream || null;
+      if (localStream) {
+        void el.play().catch(() => undefined);
+      }
     }
   }, [localStream, call?.minimized, call?.videoEnabled, call?.screenSharing]);
 
   useEffect(() => {
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteStream || null;
+    const vidEl = remoteVideoRef.current;
+    if (vidEl) {
+      vidEl.srcObject = remoteStream || null;
+      if (remoteStream) {
+        void vidEl.play().catch(() => undefined);
+      }
     }
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.srcObject = remoteStream || null;
+    const audEl = remoteAudioRef.current;
+    if (audEl) {
+      if (remoteStream) {
+        const audioTracks = remoteStream.getAudioTracks();
+        audEl.srcObject = audioTracks.length > 0 ? new MediaStream(audioTracks) : null;
+        audEl.volume = 1;
+        if (audioTracks.length > 0) {
+          void audEl.play().catch(() => undefined);
+        }
+      } else {
+        audEl.srcObject = null;
+      }
     }
   }, [remoteStream, call?.minimized, call?.remoteVideoEnabled, call?.remoteScreenSharing]);
 
   if (!call) return null;
 
   const hasRemoteVideo =
-    Boolean(remoteStream?.getVideoTracks().length) &&
+    Boolean(remoteStream?.getVideoTracks().some((t) => t.readyState === 'live')) &&
     (call.remoteVideoEnabled || call.remoteScreenSharing);
   const hasLocalVideo =
-    Boolean(localStream?.getVideoTracks().length) && (call.videoEnabled || call.screenSharing);
+    Boolean(localStream?.getVideoTracks().some((t) => t.readyState === 'live')) &&
+    (call.videoEnabled || call.screenSharing);
 
   const statusText =
     call.status === 'incoming'
@@ -139,7 +158,7 @@ export const CallOverlay: React.FC = () => {
               ) : (
                 <Phone className="h-3.5 w-3.5" />
               )}
-              TeleClone {call.callType === 'video' ? 'Video Call' : 'Voice Call'}
+              Msg One {call.callType === 'video' ? 'Video Call' : 'Voice Call'}
             </span>
             {!call.remoteAudioEnabled && call.status === 'connected' && (
               <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2.5 py-1 text-xs text-rose-300">
@@ -168,6 +187,7 @@ export const CallOverlay: React.FC = () => {
               ref={remoteVideoRef}
               autoPlay
               playsInline
+              muted
               className="h-full w-full rounded-2xl bg-black object-contain"
             />
           ) : (

@@ -327,6 +327,12 @@ export const notificationApi = {
 };
 
 export const callApi = {
+  getIceServers: async () => {
+    const { data } = await api.get<{ success: boolean; iceServers: RTCIceServer[] }>(
+      '/calls/ice-servers'
+    );
+    return data.iceServers;
+  },
   list: async () => {
     const { data } = await api.get<{ success: boolean; calls: CallLogItem[] }>('/calls');
     return data.calls;

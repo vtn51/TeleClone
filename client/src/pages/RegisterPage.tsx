@@ -65,7 +65,7 @@ export const RegisterPage: React.FC = () => {
 
       const data = await authApi.register(fd);
       setSession(data.token, data.user);
-      toast.success('Account created! Welcome to TeleClone.');
+      toast.success('Account created! Welcome to Msg One.');
       navigate('/', { replace: true });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Registration failed');
