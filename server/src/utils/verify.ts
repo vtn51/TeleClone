@@ -1,5 +1,7 @@
 import assert from 'assert';
+import fs from 'fs';
 import http from 'http';
+import path from 'path';
 import { AddressInfo } from 'net';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { io as ioClient, Socket } from 'socket.io-client';
@@ -380,6 +382,43 @@ async function runVerification() {
       }
     );
     assert.strictEqual(clearRes.status, 200);
+
+    // 15. Avatar upload + user:updated broadcast + MongoDB upload fallback
+    const avatarUpdatedPromise = new Promise<{ userId: string; profilePicture: string }>(
+      (resolve) => {
+        aliceSocket.once('user:updated', (data) => resolve(data));
+      }
+    );
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const avatarForm = new FormData();
+    avatarForm.append('avatar', new Blob([pngBytes], { type: 'image/png' }), 'dp.png');
+    const avatarRes = await fetch(`${baseUrl}/api/users/avatar`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${frankToken}` },
+      body: avatarForm,
+    });
+    assert.strictEqual(avatarRes.status, 200);
+    const avatarJson = (await avatarRes.json()) as { profilePicture: string };
+    assert.ok(avatarJson.profilePicture.startsWith('/uploads/avatars/'));
+
+    const updatedEvt = await avatarUpdatedPromise;
+    assert.strictEqual(updatedEvt.userId, regJson.user._id);
+    assert.strictEqual(updatedEvt.profilePicture, avatarJson.profilePicture);
+
+    // Remove disk copy to verify MongoDB StoredFile fallback serves the avatar
+    const diskAvatarPath = path.resolve(
+      __dirname,
+      '../../uploads',
+      avatarJson.profilePicture.replace(/^\/uploads\//, '')
+    );
+    if (fs.existsSync(diskAvatarPath)) {
+      fs.unlinkSync(diskAvatarPath);
+    }
+    const fetchAvatarRes = await fetch(`${baseUrl}${avatarJson.profilePicture}`);
+    assert.strictEqual(fetchAvatarRes.status, 200);
 
     console.log('[Verify] ALL END-TO-END TESTS PASSED!');
   } finally {

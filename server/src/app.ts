@@ -5,6 +5,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { env } from './config/env';
+import { StoredFile } from './models/StoredFile';
 import { sanitizeMongoInput } from './middleware/sanitize.middleware';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 import authRoutes from './routes/auth.routes';
@@ -50,6 +51,25 @@ export function createApp() {
     ? env.uploadDir
     : path.resolve(__dirname, '../', env.uploadDir);
   app.use('/uploads', express.static(uploadPath));
+  app.get('/uploads/*', async (req, res, next) => {
+    try {
+      const key = req.path.replace(/^\/uploads\//, '');
+      if (!key || key.includes('..')) {
+        next();
+        return;
+      }
+      const doc = await StoredFile.findOne({ key });
+      if (!doc) {
+        next();
+        return;
+      }
+      res.setHeader('Content-Type', doc.mimeType || 'application/octet-stream');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(doc.data);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({

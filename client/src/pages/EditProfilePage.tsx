@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -31,6 +32,7 @@ type EditValues = z.infer<typeof editSchema>;
 
 export const EditProfilePage: React.FC = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { user, updateUser } = useAuth();
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
@@ -55,6 +57,9 @@ export const EditProfilePage: React.FC = () => {
     try {
       const res = await userApi.uploadAvatar(file);
       updateUser(res.user);
+      queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation'] });
       toast.success('Profile photo updated');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to upload photo');
@@ -67,6 +72,9 @@ export const EditProfilePage: React.FC = () => {
     try {
       const updated = await userApi.updateProfile(values);
       updateUser(updated);
+      queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      queryClient.invalidateQueries({ queryKey: ['conversation'] });
       toast.success('Profile saved');
       navigate('/profile');
     } catch (error) {

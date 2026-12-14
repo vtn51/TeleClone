@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { env } from '../config/env';
+import { StoredFile } from '../models/StoredFile';
 import { AttachmentMetadata, StorageProviderType } from '../types';
 
 export interface StoredFileInput {
@@ -48,9 +49,18 @@ export class LocalStorageProvider implements IStorageProvider {
     const fullPath = path.join(folderDir, filename);
     await fs.promises.writeFile(fullPath, file.buffer);
 
+    const key = `${file.folder}/${filename}`;
+    if (file.size <= 12 * 1024 * 1024) {
+      await StoredFile.findOneAndUpdate(
+        { key },
+        { key, mimeType: file.mimeType, size: file.size, data: file.buffer },
+        { upsert: true, new: true }
+      ).catch(() => undefined);
+    }
+
     return {
-      url: `/uploads/${file.folder}/${filename}`,
-      filename: `${file.folder}/${filename}`,
+      url: `/uploads/${key}`,
+      filename: key,
       originalName: file.originalName,
       mimeType: file.mimeType,
       size: file.size,
@@ -70,6 +80,7 @@ export class LocalStorageProvider implements IStorageProvider {
     } catch {
       // Ignore if file already missing
     }
+    await StoredFile.deleteOne({ key: safeRelative }).catch(() => undefined);
   }
 }
 

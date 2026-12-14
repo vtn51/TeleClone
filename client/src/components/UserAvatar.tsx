@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { cn, getAvatarColor, getInitials, resolveMediaUrl } from '@/utils/format';
 
 interface UserAvatarProps {
@@ -25,14 +25,20 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   className,
 }) => {
   const resolved = resolveMediaUrl(src);
+  const [imgError, setImgError] = useState(false);
   const gradient = getAvatarColor(name || 'User');
+
+  useEffect(() => {
+    setImgError(false);
+  }, [resolved]);
 
   return (
     <div className={cn('relative inline-flex shrink-0 select-none', className)}>
-      {resolved ? (
+      {resolved && !imgError ? (
         <img
           src={resolved}
           alt={name}
+          onError={() => setImgError(true)}
           className={cn(
             'rounded-full object-cover ring-1 ring-black/5 dark:ring-white/10',
             SIZE_MAP[size]

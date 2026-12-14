@@ -4,6 +4,7 @@ import { Conversation } from '../models/Conversation';
 import { AuthenticatedRequest } from '../types';
 import { ApiError } from '../utils/ApiError';
 import { storageService } from '../services/storage.service';
+import { socketManager } from '../sockets/socketManager';
 
 export async function searchUsers(
   req: AuthenticatedRequest,
@@ -189,6 +190,15 @@ export async function updateProfile(
       throw new ApiError(404, 'User not found.');
     }
 
+    socketManager.getIO()?.emit('user:updated', {
+      userId: user._id.toString(),
+      fullName: user.fullName,
+      username: user.username,
+      bio: user.bio,
+      profilePicture:
+        user.privacySettings?.showProfilePhoto === 'nobody' ? '' : user.profilePicture,
+    });
+
     res.json({ success: true, user });
   } catch (error) {
     next(error);
@@ -225,6 +235,15 @@ export async function uploadAvatar(
     user.profilePicture = saved.url;
     await user.save();
 
+    socketManager.getIO()?.emit('user:updated', {
+      userId: user._id.toString(),
+      fullName: user.fullName,
+      username: user.username,
+      bio: user.bio,
+      profilePicture:
+        user.privacySettings?.showProfilePhoto === 'nobody' ? '' : user.profilePicture,
+    });
+
     res.json({ success: true, profilePicture: saved.url, user });
   } catch (error) {
     next(error);
@@ -259,6 +278,16 @@ export async function updateSettings(
     }
 
     await user.save();
+
+    socketManager.getIO()?.emit('user:updated', {
+      userId: user._id.toString(),
+      fullName: user.fullName,
+      username: user.username,
+      bio: user.bio,
+      profilePicture:
+        user.privacySettings?.showProfilePhoto === 'nobody' ? '' : user.profilePicture,
+    });
+
     res.json({ success: true, user });
   } catch (error) {
     next(error);

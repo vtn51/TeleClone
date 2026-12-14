@@ -223,7 +223,45 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       queryClient.setQueryData<Conversation[]>(['conversations', true], updateList);
       queryClient.invalidateQueries({ queryKey: ['conversation'] });
       queryClient.invalidateQueries({ queryKey: ['contacts'] });
+      queryClient.invalidateQueries({ queryKey: ['user-profile'] });
     });
+
+    s.on(
+      'user:updated',
+      (payload: {
+        userId: string;
+        fullName?: string;
+        username?: string;
+        bio?: string;
+        profilePicture?: string;
+      }) => {
+        const updateUserList = (convs?: Conversation[]) =>
+          convs?.map((c) => ({
+            ...c,
+            participants: c.participants.map((p) =>
+              p._id === payload.userId
+                ? {
+                    ...p,
+                    ...(payload.fullName !== undefined ? { fullName: payload.fullName } : {}),
+                    ...(payload.username !== undefined ? { username: payload.username } : {}),
+                    ...(payload.bio !== undefined ? { bio: payload.bio } : {}),
+                    ...(payload.profilePicture !== undefined
+                      ? { profilePicture: payload.profilePicture }
+                      : {}),
+                  }
+                : p
+            ),
+          }));
+
+        queryClient.setQueryData<Conversation[]>(['conversations', false], updateUserList);
+        queryClient.setQueryData<Conversation[]>(['conversations', true], updateUserList);
+        queryClient.invalidateQueries({ queryKey: ['conversation'] });
+        queryClient.invalidateQueries({ queryKey: ['contacts'] });
+        queryClient.invalidateQueries({ queryKey: ['user-profile', payload.userId] });
+        queryClient.invalidateQueries({ queryKey: ['calls'] });
+        queryClient.invalidateQueries({ queryKey: ['messages'] });
+      }
+    );
 
     s.on('conversation:updated', (payload: { conversationId: string }) => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
