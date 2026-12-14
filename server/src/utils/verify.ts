@@ -38,12 +38,36 @@ async function runVerification() {
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.strictEqual(healthRes.status, 200);
 
-    // 2. Register new user
+    // 2. Register new user (first verify invalid phone & email rejection)
+    const badPhoneForm = new FormData();
+    badPhoneForm.append('fullName', 'Bad Phone');
+    badPhoneForm.append('username', 'bad_phone_test');
+    badPhoneForm.append('email', 'badphone@example.com');
+    badPhoneForm.append('phoneNumber', '12345');
+    badPhoneForm.append('password', 'SecretPass123!');
+    const badPhoneRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      body: badPhoneForm,
+    });
+    assert.strictEqual(badPhoneRes.status, 400);
+
+    const badEmailForm = new FormData();
+    badEmailForm.append('fullName', 'Bad Email');
+    badEmailForm.append('username', 'bad_email_test');
+    badEmailForm.append('email', 'not-an-email@domain');
+    badEmailForm.append('phoneNumber', '5559990000');
+    badEmailForm.append('password', 'SecretPass123!');
+    const badEmailRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      body: badEmailForm,
+    });
+    assert.strictEqual(badEmailRes.status, 400);
+
     const regForm = new FormData();
     regForm.append('fullName', 'Frank Tester');
     regForm.append('username', 'frank_test');
     regForm.append('email', 'frank@example.com');
-    regForm.append('phoneNumber', '+15559990000');
+    regForm.append('phoneNumber', '5559990000');
     regForm.append('password', 'SecretPass123!');
 
     const regRes = await fetch(`${baseUrl}/api/auth/register`, {

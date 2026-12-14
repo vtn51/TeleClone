@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Camera, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { userApi } from '@/services/api';
+import { phoneNumberSchema } from '@/utils/validators';
 import { useAuth } from '@/context/AuthContext';
 import { SubPageLayout } from '@/layouts/SubPageLayout';
 import { UserAvatar } from '@/components/UserAvatar';
@@ -22,7 +23,7 @@ const editSchema = z.object({
     .min(3, 'Username must be at least 3 characters')
     .max(32)
     .regex(/^[a-z0-9_]+$/, 'Letters, numbers, and underscores only'),
-  phoneNumber: z.string().trim().min(7, 'Valid phone required').max(20),
+  phoneNumber: phoneNumberSchema,
   bio: z.string().trim().max(250, 'Bio cannot exceed 250 characters').optional(),
 });
 
@@ -128,7 +129,13 @@ export const EditProfilePage: React.FC = () => {
             <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               Phone Number
             </label>
-            <Input {...register('phoneNumber')} />
+            <Input
+              type="tel"
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="5550101001"
+              {...register('phoneNumber')}
+            />
             {errors.phoneNumber && (
               <p className="text-xs text-destructive">{errors.phoneNumber.message}</p>
             )}

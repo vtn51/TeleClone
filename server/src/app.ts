@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -15,16 +16,19 @@ import notificationRoutes from './routes/notification.routes';
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: false,
     })
   );
 
+  const allowedOrigins = env.clientUrl.split(',').map((s) => s.trim());
   app.use(
     cors({
-      origin: env.clientUrl.split(',').map((s) => s.trim()),
+      origin: allowedOrigins.includes('*') ? true : allowedOrigins,
       credentials: true,
     })
   );
@@ -60,6 +64,22 @@ export function createApp() {
   app.use('/api/messages', messageRoutes);
   app.use('/api/search', searchRoutes);
   app.use('/api/notifications', notificationRoutes);
+
+  const clientDistPath = path.resolve(__dirname, '../../client/dist');
+  if ((process.env.SERVE_CLIENT === 'true' || env.nodeEnv === 'production') && fs.existsSync(clientDistPath)) {
+    app.use(express.static(clientDistPath));
+    app.get('*', (req, res, next) => {
+      if (
+        req.path.startsWith('/api') ||
+        req.path.startsWith('/uploads') ||
+        req.path.startsWith('/socket.io')
+      ) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(clientDistPath, 'index.html'));
+    });
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);

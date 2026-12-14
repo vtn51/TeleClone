@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { authApi } from '@/services/api';
+import { emailSchema } from '@/utils/validators';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -17,9 +18,14 @@ export const ForgotPasswordPage: React.FC = () => {
 
   const handleRequestReset = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedEmail = emailSchema.safeParse(email);
+    if (!parsedEmail.success) {
+      toast.error(parsedEmail.error.errors[0]?.message || 'Please enter a valid email address');
+      return;
+    }
     setLoading(true);
     try {
-      const res = await authApi.forgotPassword(email);
+      const res = await authApi.forgotPassword(parsedEmail.data);
       toast.success(res.message);
       if (res.devResetToken) {
         setDevTokenNotice(res.devResetToken);

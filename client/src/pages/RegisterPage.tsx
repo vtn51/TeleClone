@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Camera, Eye, EyeOff, Loader2, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { authApi } from '@/services/api';
+import { emailSchema, phoneNumberSchema } from '@/utils/validators';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,8 +20,8 @@ const registerSchema = z.object({
     .min(3, 'Username must be at least 3 characters')
     .max(32)
     .regex(/^[a-z0-9_]+$/, 'Letters, numbers, and underscores only'),
-  email: z.string().trim().email('Please enter a valid email'),
-  phoneNumber: z.string().trim().min(7, 'Enter a valid phone number').max(20),
+  email: emailSchema,
+  phoneNumber: phoneNumberSchema,
   password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
@@ -129,7 +130,13 @@ export const RegisterPage: React.FC = () => {
               <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Phone Number
               </label>
-              <Input placeholder="+1 555 010 1001" {...register('phoneNumber')} />
+              <Input
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                placeholder="5550101001"
+                {...register('phoneNumber')}
+              />
               {errors.phoneNumber && (
                 <p className="text-xs text-destructive">{errors.phoneNumber.message}</p>
               )}

@@ -18,9 +18,10 @@ class SocketManager {
   private userSockets = new Map<string, Set<string>>();
 
   init(httpServer: HttpServer): Server {
+    const allowedOrigins = env.clientUrl.split(',').map((s) => s.trim());
     this.io = new Server(httpServer, {
       cors: {
-        origin: env.clientUrl,
+        origin: allowedOrigins.includes('*') ? true : allowedOrigins,
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
         credentials: true,
       },

@@ -1,5 +1,23 @@
 import { z } from 'zod';
 
+export const PHONE_REGEX = /^\d{10}$/;
+export const EMAIL_REGEX =
+  /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]*[a-zA-Z0-9])?@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
+
+export const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email('Please provide a valid email address')
+  .refine((val) => !val.includes('..') && EMAIL_REGEX.test(val), {
+    message: 'Please provide a valid email address',
+  });
+
+export const phoneNumberSchema = z
+  .string()
+  .trim()
+  .regex(PHONE_REGEX, 'Phone number must be exactly 10 digits');
+
 export const registerSchema = z.object({
   fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(80),
   username: z
@@ -9,8 +27,8 @@ export const registerSchema = z.object({
     .min(3, 'Username must be at least 3 characters')
     .max(32)
     .regex(/^[a-z0-9_]+$/, 'Username can only contain letters, numbers, and underscores'),
-  email: z.string().trim().toLowerCase().email('Please provide a valid email address'),
-  phoneNumber: z.string().trim().min(7, 'Phone number is too short').max(20),
+  email: emailSchema,
+  phoneNumber: phoneNumberSchema,
   password: z.string().min(6, 'Password must be at least 6 characters').max(128),
 });
 
@@ -20,7 +38,7 @@ export const loginSchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Please provide a valid email address'),
+  email: emailSchema,
 });
 
 export const resetPasswordSchema = z.object({
@@ -43,7 +61,7 @@ export const updateProfileSchema = z.object({
     .max(32)
     .regex(/^[a-z0-9_]+$/, 'Username can only contain letters, numbers, and underscores')
     .optional(),
-  phoneNumber: z.string().trim().min(7).max(20).optional(),
+  phoneNumber: phoneNumberSchema.optional(),
   bio: z.string().trim().max(250).optional(),
 });
 

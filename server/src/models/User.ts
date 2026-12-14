@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
+import { EMAIL_REGEX, PHONE_REGEX } from '../utils/validators';
 
 export interface IPrivacySettings {
   showLastSeen: 'everyone' | 'contacts' | 'nobody';
@@ -58,14 +59,19 @@ const userSchema = new Schema<IUser>(
       unique: true,
       lowercase: true,
       trim: true,
-      match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email address'],
+      match: [EMAIL_REGEX, 'Please provide a valid email address'],
+      validate: {
+        validator: (v: string) => !v.includes('..'),
+        message: 'Please provide a valid email address',
+      },
     },
     phoneNumber: {
       type: String,
       required: [true, 'Phone number is required'],
       trim: true,
-      minlength: [7, 'Phone number is too short'],
-      maxlength: [20, 'Phone number is too long'],
+      minlength: [10, 'Phone number must be exactly 10 digits'],
+      maxlength: [10, 'Phone number must be exactly 10 digits'],
+      match: [PHONE_REGEX, 'Phone number must be exactly 10 digits'],
     },
     passwordHash: {
       type: String,
