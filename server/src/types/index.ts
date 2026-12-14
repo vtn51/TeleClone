@@ -18,11 +18,31 @@ export type MessageType =
   | 'document'
   | 'audio'
   | 'voice'
-  | 'gif';
+  | 'gif'
+  | 'call'
+  | 'poll';
 
 export type MessageStatus = 'sent' | 'delivered' | 'read';
 
-export type ConversationType = 'private' | 'group';
+export type ConversationType = 'private' | 'group' | 'saved';
+
+export interface CallMetadata {
+  callType: 'voice' | 'video';
+  status: 'completed' | 'missed' | 'declined' | 'cancelled';
+  durationSeconds?: number;
+}
+
+export interface PollOption {
+  text: string;
+  votes: Types.ObjectId[];
+}
+
+export interface PollData {
+  question: string;
+  options: PollOption[];
+  allowsMultipleAnswers: boolean;
+  isClosed?: boolean;
+}
 
 export type StorageProviderType = 'local' | 'cloudinary' | 's3';
 

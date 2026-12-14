@@ -13,6 +13,7 @@ import conversationRoutes from './routes/conversation.routes';
 import messageRoutes from './routes/message.routes';
 import searchRoutes from './routes/search.routes';
 import notificationRoutes from './routes/notification.routes';
+import callRoutes from './routes/call.routes';
 
 export function createApp() {
   const app = express();
@@ -64,6 +65,7 @@ export function createApp() {
   app.use('/api/messages', messageRoutes);
   app.use('/api/search', searchRoutes);
   app.use('/api/notifications', notificationRoutes);
+  app.use('/api/calls', callRoutes);
 
   const clientDistPath = path.resolve(__dirname, '../../client/dist');
   if ((process.env.SERVE_CLIENT === 'true' || env.nodeEnv === 'production') && fs.existsSync(clientDistPath)) {

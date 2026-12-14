@@ -16,6 +16,11 @@ function populateConversationQuery<T>(query: mongoose.Query<T, unknown>) {
     .populate({
       path: 'lastMessage',
       populate: { path: 'senderId', select: 'fullName username' },
+    })
+    .populate({
+      path: 'pinnedMessage',
+      select: 'content messageType senderId attachments isDeletedForEveryone poll createdAt',
+      populate: { path: 'senderId', select: 'fullName username' },
     });
 }
 
@@ -574,6 +579,112 @@ export async function toggleMuteConversation(
   try {
     const { active } = await toggleUserArrayFlag(req.params.id, req.user!.userId, 'mutedBy');
     res.json({ success: true, muted: active });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getOrCreateSavedMessages(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const userId = req.user!.userId;
+    let conv = await Conversation.findOne({
+      type: 'saved',
+      participants: userId,
+    });
+
+    if (conv) {
+      if (conv.deletedBy.some((id) => id.toString() === userId)) {
+        conv.deletedBy = conv.deletedBy.filter((id) => id.toString() !== userId);
+        await conv.save();
+      }
+    } else {
+      conv = await Conversation.create({
+        type: 'saved',
+        participants: [userId],
+        createdBy: userId,
+        lastMessageAt: new Date(),
+      });
+      socketManager.joinUserSocketsToConversation(userId, conv._id.toString());
+    }
+
+    const populated = await populateConversationQuery(Conversation.findById(conv._id));
+    res.status(200).json({ success: true, conversation: populated });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function pinMessageInConversation(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const userId = req.user!.userId;
+    const { messageId } = req.body as { messageId: string | null };
+
+    const conv = await Conversation.findOne({ _id: req.params.id, participants: userId });
+    if (!conv) {
+      throw new ApiError(404, 'Conversation not found.');
+    }
+
+    if (messageId) {
+      const msg = await Message.findOne({
+        _id: messageId,
+        conversationId: conv._id,
+        isDeletedForEveryone: false,
+      });
+      if (!msg) {
+        throw new ApiError(404, 'Message not found in this conversation.');
+      }
+      conv.pinnedMessage = msg._id;
+    } else {
+      conv.pinnedMessage = undefined;
+    }
+
+    await conv.save();
+    const populated = await populateConversationQuery(Conversation.findById(conv._id));
+
+    for (const pId of conv.participants) {
+      socketManager.emitToUser(pId.toString(), 'conversation:updated', {
+        conversationId: conv._id.toString(),
+      });
+    }
+
+    res.json({ success: true, conversation: populated });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function clearConversationMessages(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const userId = req.user!.userId;
+    const conv = await Conversation.findOne({ _id: req.params.id, participants: userId });
+    if (!conv) {
+      throw new ApiError(404, 'Conversation not found.');
+    }
+
+    await Message.updateMany(
+      { conversationId: conv._id },
+      { $addToSet: { deletedFor: userId } }
+    );
+    conv.unreadCounts.set(userId, 0);
+    await conv.save();
+
+    socketManager.emitToUser(userId, 'conversation:updated', {
+      conversationId: conv._id.toString(),
+    });
+
+    res.json({ success: true, message: 'Chat history cleared.' });
   } catch (error) {
     next(error);
   }

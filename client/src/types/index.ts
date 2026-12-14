@@ -33,7 +33,27 @@ export type MessageType =
   | 'document'
   | 'audio'
   | 'voice'
-  | 'gif';
+  | 'gif'
+  | 'call'
+  | 'poll';
+
+export interface CallInfo {
+  callType: 'voice' | 'video';
+  status: 'completed' | 'missed' | 'declined' | 'cancelled';
+  durationSeconds?: number;
+}
+
+export interface PollOption {
+  text: string;
+  votes: string[];
+}
+
+export interface PollData {
+  question: string;
+  options: PollOption[];
+  allowsMultipleAnswers: boolean;
+  isClosed?: boolean;
+}
 
 export type MessageStatus = 'sent' | 'delivered' | 'read';
 
@@ -72,6 +92,8 @@ export interface Message {
     senderId?: string;
     senderName: string;
   };
+  callInfo?: CallInfo;
+  poll?: PollData;
   reactions: Reaction[];
   status: MessageStatus;
   deliveredTo: string[];
@@ -84,7 +106,7 @@ export interface Message {
 
 export interface Conversation {
   _id: string;
-  type: 'private' | 'group';
+  type: 'private' | 'group' | 'saved';
   participants: User[];
   groupName?: string;
   groupDescription?: string;
@@ -92,6 +114,7 @@ export interface Conversation {
   admins: Array<User | string>;
   createdBy: string;
   lastMessage?: Message | null;
+  pinnedMessage?: Message | null;
   lastMessageAt: string;
   pinnedBy: string[];
   archivedBy: string[];
@@ -104,15 +127,29 @@ export interface Conversation {
 export interface NotificationItem {
   _id: string;
   userId: string;
-  type: 'message' | 'mention' | 'group_add' | 'group_admin' | 'reaction' | 'system';
+  type: 'message' | 'mention' | 'group_add' | 'group_admin' | 'reaction' | 'call' | 'system';
   conversationId?: {
     _id: string;
-    type: 'private' | 'group';
+    type: 'private' | 'group' | 'saved';
     groupName?: string;
     groupImage?: string;
   };
   senderId?: User;
   message: string;
   isRead: boolean;
+  createdAt: string;
+}
+
+export interface CallLogItem {
+  _id: string;
+  callId: string;
+  conversationId: string;
+  callerId: User;
+  calleeId: User;
+  callType: 'voice' | 'video';
+  status: 'completed' | 'missed' | 'declined' | 'cancelled';
+  durationSeconds: number;
+  startedAt: string;
+  endedAt: string;
   createdAt: string;
 }

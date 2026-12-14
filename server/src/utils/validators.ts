@@ -105,7 +105,7 @@ export const addGroupMembersSchema = z.object({
 export const sendMessageSchema = z.object({
   conversationId: z.string().trim().min(1, 'Conversation ID is required'),
   messageType: z
-    .enum(['text', 'image', 'video', 'document', 'audio', 'voice', 'gif'])
+    .enum(['text', 'image', 'video', 'document', 'audio', 'voice', 'gif', 'poll'])
     .default('text'),
   content: z.string().max(8000).optional().default(''),
   replyTo: z.string().trim().optional().nullable(),
@@ -123,6 +123,24 @@ export const sendMessageSchema = z.object({
     )
     .optional()
     .default([]),
+  poll: z
+    .object({
+      question: z.string().trim().min(1, 'Poll question is required').max(300),
+      options: z
+        .array(z.string().trim().min(1, 'Option cannot be empty').max(120))
+        .min(2, 'Provide at least 2 poll options')
+        .max(10, 'Maximum 10 poll options allowed'),
+      allowsMultipleAnswers: z.boolean().optional().default(false),
+    })
+    .optional(),
+});
+
+export const votePollSchema = z.object({
+  optionIndexes: z.array(z.number().int().min(0).max(9)).max(10),
+});
+
+export const pinMessageSchema = z.object({
+  messageId: z.string().trim().nullable(),
 });
 
 export const editMessageSchema = z.object({

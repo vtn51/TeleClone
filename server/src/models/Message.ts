@@ -1,5 +1,5 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
-import { AttachmentMetadata, MessageStatus, MessageType } from '../types';
+import { AttachmentMetadata, CallMetadata, MessageStatus, MessageType, PollData } from '../types';
 
 export interface IReaction {
   emoji: string;
@@ -21,6 +21,8 @@ export interface IMessage extends Document {
   attachments: AttachmentMetadata[];
   replyTo?: Types.ObjectId;
   forwardedFrom?: IForwardedFrom;
+  callInfo?: CallMetadata;
+  poll?: PollData;
   reactions: IReaction[];
   status: MessageStatus;
   deliveredTo: Types.ObjectId[];
@@ -71,7 +73,7 @@ const messageSchema = new Schema<IMessage>(
     },
     messageType: {
       type: String,
-      enum: ['text', 'image', 'video', 'document', 'audio', 'voice', 'gif'],
+      enum: ['text', 'image', 'video', 'document', 'audio', 'voice', 'gif', 'call', 'poll'],
       default: 'text',
       required: true,
     },
@@ -92,6 +94,38 @@ const messageSchema = new Schema<IMessage>(
       messageId: { type: Schema.Types.ObjectId, ref: 'Message' },
       senderId: { type: Schema.Types.ObjectId, ref: 'User' },
       senderName: { type: String },
+    },
+    callInfo: {
+      type: new Schema<CallMetadata>(
+        {
+          callType: { type: String, enum: ['voice', 'video'], required: true },
+          status: {
+            type: String,
+            enum: ['completed', 'missed', 'declined', 'cancelled'],
+            required: true,
+          },
+          durationSeconds: { type: Number, default: 0 },
+        },
+        { _id: false }
+      ),
+      required: false,
+    },
+    poll: {
+      type: new Schema<PollData>(
+        {
+          question: { type: String, required: true, trim: true, maxlength: 300 },
+          options: [
+            {
+              text: { type: String, required: true, trim: true, maxlength: 120 },
+              votes: [{ type: Schema.Types.ObjectId, ref: 'User' }],
+            },
+          ],
+          allowsMultipleAnswers: { type: Boolean, default: false },
+          isClosed: { type: Boolean, default: false },
+        },
+        { _id: false }
+      ),
+      required: false,
     },
     reactions: {
       type: [reactionSchema],

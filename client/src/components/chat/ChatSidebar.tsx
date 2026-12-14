@@ -5,12 +5,14 @@ import {
   Archive,
   Bell,
   Bookmark,
+  BookUser,
   Check,
   CheckCheck,
   Menu,
   MessageSquarePlus,
   Moon,
   MoreVertical,
+  Phone,
   Pin,
   Search,
   Settings,
@@ -93,11 +95,21 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
   });
 
   const getConversationMeta = (conv: Conversation) => {
+    if (conv.type === 'saved') {
+      return {
+        title: 'Saved Messages',
+        image: '',
+        isOnline: false,
+        isSaved: true,
+        otherUser: null as User | null,
+      };
+    }
     if (conv.type === 'group') {
       return {
         title: conv.groupName || 'Unnamed Group',
         image: conv.groupImage,
         isOnline: false,
+        isSaved: false,
         otherUser: null as User | null,
       };
     }
@@ -107,6 +119,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
       title: other?.fullName || 'Unknown User',
       image: other?.profilePicture,
       isOnline: Boolean(other?.isOnline),
+      isSaved: false,
       otherUser: other,
     };
   };
@@ -165,18 +178,22 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
           : '';
 
     const body =
-      msg.content?.trim() ||
-      (msg.messageType === 'image'
-        ? '📷 Photo'
-        : msg.messageType === 'video'
-          ? '🎬 Video'
-          : msg.messageType === 'voice'
-            ? '🎤 Voice message'
-            : msg.messageType === 'audio'
-              ? '🎵 Audio'
-              : msg.messageType === 'gif'
-                ? 'GIF'
-                : '📎 Document');
+      msg.messageType === 'poll'
+        ? `📊 Poll: ${msg.poll?.question || msg.content}`
+        : msg.messageType === 'call'
+          ? `📞 ${msg.content || 'Call'}`
+          : msg.content?.trim() ||
+            (msg.messageType === 'image'
+              ? '📷 Photo'
+              : msg.messageType === 'video'
+                ? '🎬 Video'
+                : msg.messageType === 'voice'
+                  ? '🎤 Voice message'
+                  : msg.messageType === 'audio'
+                    ? '🎵 Audio'
+                    : msg.messageType === 'gif'
+                      ? 'GIF'
+                      : '📎 Document');
 
     return (
       <span className="truncate text-muted-foreground">
@@ -214,13 +231,31 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
               <UserIcon className="h-4 w-4 text-muted-foreground" />
               My Profile
             </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={async () => {
+                try {
+                  const saved = await conversationApi.getSavedMessages();
+                  queryClient.invalidateQueries({ queryKey: ['conversations'] });
+                  navigate(`/chat/${saved._id}`);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : 'Failed to open Saved Messages');
+                }
+              }}
+            >
+              <Bookmark className="h-4 w-4 text-[#3390EC]" />
+              Saved Messages
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => navigate('/groups/new')}>
               <Users className="h-4 w-4 text-muted-foreground" />
               New Group
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => navigate('/contacts')}>
-              <Bookmark className="h-4 w-4 text-muted-foreground" />
+              <BookUser className="h-4 w-4 text-muted-foreground" />
               Contacts
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => navigate('/calls')}>
+              <Phone className="h-4 w-4 text-muted-foreground" />
+              Calls
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => navigate('/archived')}>
               <Archive className="h-4 w-4 text-muted-foreground" />
@@ -371,12 +406,18 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                     : 'hover:bg-secondary/80 dark:hover:bg-accent/50'
                 )}
               >
-                <UserAvatar
-                  name={meta.title}
-                  src={meta.image}
-                  isOnline={meta.isOnline}
-                  size="md"
-                />
+                {meta.isSaved ? (
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#3390EC] text-white">
+                    <Bookmark className="h-5 w-5" />
+                  </div>
+                ) : (
+                  <UserAvatar
+                    name={meta.title}
+                    src={meta.image}
+                    isOnline={meta.isOnline}
+                    size="md"
+                  />
+                )}
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">

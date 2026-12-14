@@ -124,15 +124,24 @@ export async function sendMessage(
 ): Promise<void> {
   try {
     const userId = req.user!.userId;
-    const { conversationId, messageType, content, replyTo, attachments } = req.body as {
+    const { conversationId, messageType, content, replyTo, attachments, poll } = req.body as {
       conversationId: string;
       messageType: MessageType;
       content: string;
       replyTo?: string | null;
       attachments: AttachmentMetadata[];
+      poll?: {
+        question: string;
+        options: string[];
+        allowsMultipleAnswers?: boolean;
+      };
     };
 
-    if (!content.trim() && attachments.length === 0) {
+    if (messageType === 'poll') {
+      if (!poll || !poll.question?.trim() || !poll.options || poll.options.length < 2) {
+        throw new ApiError(400, 'Poll requires a question and at least 2 options.');
+      }
+    } else if (!content.trim() && attachments.length === 0) {
       throw new ApiError(400, 'Message must include text or at least one attachment.');
     }
 
@@ -149,9 +158,18 @@ export async function sendMessage(
       conversationId: conv._id,
       senderId: userId,
       messageType,
-      content: content.trim(),
+      content: messageType === 'poll' ? poll!.question.trim() : content.trim(),
       attachments,
       replyTo: replyTo || undefined,
+      poll:
+        messageType === 'poll'
+          ? {
+              question: poll!.question.trim(),
+              options: poll!.options.map((opt) => ({ text: opt.trim(), votes: [] })),
+              allowsMultipleAnswers: Boolean(poll!.allowsMultipleAnswers),
+              isClosed: false,
+            }
+          : undefined,
       status: onlineRecipients.length > 0 ? 'delivered' : 'sent',
       deliveredTo: onlineRecipients,
       readBy: [userId],
@@ -482,6 +500,70 @@ export async function markConversationRead(
     await conv.save();
 
     res.json({ success: true });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function votePoll(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const userId = req.user!.userId;
+    const { optionIndexes } = req.body as { optionIndexes: number[] };
+
+    const message = await Message.findById(req.params.id);
+    if (!message || message.messageType !== 'poll' || !message.poll) {
+      throw new ApiError(404, 'Poll message not found.');
+    }
+
+    const conv = await Conversation.findOne({
+      _id: message.conversationId,
+      participants: userId,
+    });
+    if (!conv) {
+      throw new ApiError(403, 'Access denied.');
+    }
+
+    if (message.poll.isClosed) {
+      throw new ApiError(400, 'This poll is closed.');
+    }
+
+    const uniqueIndexes = Array.from(new Set(optionIndexes)).filter(
+      (idx) => idx >= 0 && idx < message.poll!.options.length
+    );
+
+    if (!message.poll.allowsMultipleAnswers && uniqueIndexes.length > 1) {
+      throw new ApiError(400, 'This poll only allows a single selection.');
+    }
+
+    const userObjectId = new mongoose.Types.ObjectId(userId);
+    for (let i = 0; i < message.poll.options.length; i++) {
+      const opt = message.poll.options[i];
+      const hasVoted = opt.votes.some((v) => v.toString() === userId);
+      const shouldVote = uniqueIndexes.includes(i);
+      if (shouldVote && !hasVoted) {
+        opt.votes.push(userObjectId);
+      } else if (!shouldVote && hasVoted) {
+        opt.votes = opt.votes.filter((v) => v.toString() !== userId);
+      }
+    }
+
+    message.markModified('poll');
+    await message.save();
+
+    const populated = await Message.findById(message._id)
+      .populate('senderId', 'fullName username profilePicture isOnline lastSeen')
+      .populate({
+        path: 'replyTo',
+        select: 'content messageType senderId attachments isDeletedForEveryone',
+        populate: { path: 'senderId', select: 'fullName username' },
+      });
+
+    socketManager.emitToConversation(message.conversationId.toString(), 'message:updated', populated);
+    res.json({ success: true, message: populated });
   } catch (error) {
     next(error);
   }

@@ -5,21 +5,26 @@ import {
   Archive,
   Bell,
   BellOff,
+  Bookmark,
   Camera,
   Check,
   Edit3,
+  Eraser,
   LogOut,
+  Phone,
   Pin,
   Shield,
   ShieldOff,
   Trash2,
   UserMinus,
   UserPlus,
+  Video,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { conversationApi, userApi } from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
+import { useCall } from '@/context/CallContext';
 import { Conversation, User } from '@/types';
 import { formatLastSeen } from '@/utils/format';
 import { UserAvatar } from '@/components/UserAvatar';
@@ -45,6 +50,7 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { startCall } = useCall();
 
   const [editingGroup, setEditingGroup] = useState(false);
   const [groupName, setGroupName] = useState(conversation.groupName || '');
@@ -54,6 +60,7 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
   const [selectedToAdd, setSelectedToAdd] = useState<string[]>([]);
 
   const isGroup = conversation.type === 'group';
+  const isSaved = conversation.type === 'saved';
   const adminIds = new Set(
     (conversation.admins || []).map((a) => (typeof a === 'string' ? a : a._id))
   );
@@ -62,9 +69,10 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
   const isPinned = conversation.pinnedBy?.includes(user?._id || '');
   const isArchived = conversation.archivedBy?.includes(user?._id || '');
 
-  const otherUser: User | undefined = !isGroup
-    ? conversation.participants.find((p) => p._id !== user?._id) || conversation.participants[0]
-    : undefined;
+  const otherUser: User | undefined =
+    !isGroup && !isSaved
+      ? conversation.participants.find((p) => p._id !== user?._id) || conversation.participants[0]
+      : undefined;
 
   const { data: candidateUsers = [] } = useQuery({
     queryKey: ['add-member-search', memberSearch],
@@ -126,7 +134,7 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
     <aside className="flex h-full w-full flex-col border-l border-border bg-background">
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <h2 className="text-sm font-semibold">
-          {isGroup ? 'Group Info' : 'User Info'}
+          {isSaved ? 'Saved Messages' : isGroup ? 'Group Info' : 'User Info'}
         </h2>
         <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close details">
           <X className="h-4 w-4" />
@@ -137,12 +145,18 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
         {/* Profile Header */}
         <div className="flex flex-col items-center text-center">
           <div className="relative">
-            <UserAvatar
-              name={isGroup ? conversation.groupName || 'Group' : otherUser?.fullName || 'User'}
-              src={isGroup ? conversation.groupImage : otherUser?.profilePicture}
-              isOnline={!isGroup && otherUser?.isOnline}
-              size="xl"
-            />
+            {isSaved ? (
+              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#3390EC] text-white">
+                <Bookmark className="h-9 w-9" />
+              </div>
+            ) : (
+              <UserAvatar
+                name={isGroup ? conversation.groupName || 'Group' : otherUser?.fullName || 'User'}
+                src={isGroup ? conversation.groupImage : otherUser?.profilePicture}
+                isOnline={!isGroup && otherUser?.isOnline}
+                size="xl"
+              />
+            )}
             {isGroup && isAdmin && (
               <label className="absolute bottom-0 right-0 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-2 border-background bg-[#3390EC] text-white shadow hover:bg-[#287FD4]">
                 <Camera className="h-4 w-4" />
@@ -159,12 +173,14 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
           {!editingGroup ? (
             <>
               <h3 className="mt-3 text-lg font-bold">
-                {isGroup ? conversation.groupName : otherUser?.fullName}
+                {isSaved ? 'Saved Messages' : isGroup ? conversation.groupName : otherUser?.fullName}
               </h3>
               <p className="text-xs text-muted-foreground">
-                {isGroup
-                  ? `${conversation.participants.length} members`
-                  : formatLastSeen(otherUser?.lastSeen, otherUser?.isOnline)}
+                {isSaved
+                  ? 'Personal cloud notes & forwarded messages'
+                  : isGroup
+                    ? `${conversation.participants.length} members`
+                    : formatLastSeen(otherUser?.lastSeen, otherUser?.isOnline)}
               </p>
               {isGroup && isAdmin && (
                 <Button
@@ -214,7 +230,11 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
 
         {/* Info Card */}
         <div className="space-y-3 rounded-2xl border border-border bg-secondary/40 p-3.5 text-sm">
-          {isGroup ? (
+          {isSaved ? (
+            <p className="text-xs text-muted-foreground">
+              Save messages, links, voice notes, and files here for easy access from any device.
+            </p>
+          ) : isGroup ? (
             <div>
               <p className="text-xs font-medium text-muted-foreground">Description</p>
               <p className="mt-0.5 text-sm">
@@ -223,6 +243,28 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
             </div>
           ) : (
             <>
+              {otherUser && (
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="flex-1"
+                    onClick={() => void startCall(otherUser, conversation._id, 'voice')}
+                  >
+                    <Phone className="h-3.5 w-3.5 text-[#3390EC]" /> Voice Call
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="flex-1"
+                    onClick={() => void startCall(otherUser, conversation._id, 'video')}
+                  >
+                    <Video className="h-3.5 w-3.5 text-[#3390EC]" /> Video Call
+                  </Button>
+                </div>
+              )}
               <div>
                 <p className="text-xs font-medium text-muted-foreground">Username</p>
                 <p className="mt-0.5 font-medium text-[#3390EC]">@{otherUser?.username}</p>
@@ -399,6 +441,22 @@ export const ChatDetailsPanel: React.FC<ChatDetailsPanelProps> = ({
 
         {/* Danger Zone */}
         <div className="space-y-2 pt-2">
+          <Button
+            variant="outline"
+            className="w-full"
+            onClick={async () => {
+              try {
+                await conversationApi.clearMessages(conversation._id);
+                queryClient.invalidateQueries({ queryKey: ['messages', conversation._id] });
+                refreshConv();
+                toast.success('Chat history cleared');
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : 'Failed to clear history');
+              }
+            }}
+          >
+            <Eraser className="h-4 w-4" /> Clear Chat History
+          </Button>
           {isGroup && (
             <Button
               variant="outline"

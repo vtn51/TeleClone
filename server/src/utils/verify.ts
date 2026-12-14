@@ -259,6 +259,128 @@ async function runVerification() {
     });
     assert.strictEqual(profileRes.status, 200);
 
+    // 12. Saved Messages
+    const savedRes = await fetch(`${baseUrl}/api/conversations/saved`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.strictEqual(savedRes.status, 200);
+    const savedJson = (await savedRes.json()) as { conversation: { _id: string; type: string } };
+    assert.strictEqual(savedJson.conversation.type, 'saved');
+
+    // 13. Polls + Voting + Pin Message + Clear History
+    const pollRes = await fetch(`${baseUrl}/api/messages`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${aliceToken}`,
+      },
+      body: JSON.stringify({
+        conversationId: privConvJson.conversation._id,
+        messageType: 'poll',
+        poll: {
+          question: 'Best launch time?',
+          options: ['Morning', 'Evening'],
+          allowsMultipleAnswers: false,
+        },
+      }),
+    });
+    assert.strictEqual(pollRes.status, 201);
+    const pollJson = (await pollRes.json()) as {
+      message: { _id: string; poll: { options: Array<{ votes: string[] }> } };
+    };
+
+    const voteRes = await fetch(`${baseUrl}/api/messages/${pollJson.message._id}/vote`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${aliceToken}`,
+      },
+      body: JSON.stringify({ optionIndexes: [1] }),
+    });
+    assert.strictEqual(voteRes.status, 200);
+    const voteJson = (await voteRes.json()) as {
+      message: { poll: { options: Array<{ votes: string[] }> } };
+    };
+    assert.strictEqual(voteJson.message.poll.options[1].votes.length, 1);
+
+    const pinMsgRes = await fetch(
+      `${baseUrl}/api/conversations/${privConvJson.conversation._id}/pin-message`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceToken}`,
+        },
+        body: JSON.stringify({ messageId: pollJson.message._id }),
+      }
+    );
+    assert.strictEqual(pinMsgRes.status, 200);
+    const pinMsgJson = (await pinMsgRes.json()) as {
+      conversation: { pinnedMessage?: { _id: string } };
+    };
+    assert.strictEqual(pinMsgJson.conversation.pinnedMessage?._id, pollJson.message._id);
+
+    // 14. WebRTC Call Signaling + CallLog API
+    const callId = 'verify-call-1';
+    const incomingPromise = new Promise<{ callId: string; callType: string }>((resolve) => {
+      frankSocket.once('call:incoming', (data) => resolve(data));
+    });
+    const acceptedPromise = new Promise<{ callId: string }>((resolve) => {
+      aliceSocket.once('call:accepted', (data) => resolve(data));
+    });
+    const endedPromise = new Promise<{ callId: string }>((resolve) => {
+      frankSocket.once('call:ended', (data) => resolve(data));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      aliceSocket.emit(
+        'call:initiate',
+        {
+          callId,
+          conversationId: privConvJson.conversation._id,
+          calleeId: regJson.user._id,
+          callType: 'video',
+          sdpOffer: { type: 'offer', sdp: 'v=0' },
+        },
+        (res: { ok: boolean; error?: string }) => (res.ok ? resolve() : reject(new Error(res.error)))
+      );
+    });
+
+    const incoming = await incomingPromise;
+    assert.strictEqual(incoming.callId, callId);
+    assert.strictEqual(incoming.callType, 'video');
+
+    frankSocket.emit('call:accept', {
+      callId,
+      callerId: aliceLogin.user._id,
+      sdpAnswer: { type: 'answer', sdp: 'v=0' },
+    });
+    const accepted = await acceptedPromise;
+    assert.strictEqual(accepted.callId, callId);
+
+    aliceSocket.emit('call:end', { callId, durationSeconds: 12 });
+    const ended = await endedPromise;
+    assert.strictEqual(ended.callId, callId);
+
+    // Wait briefly for CallLog persistence
+    await new Promise((r) => setTimeout(r, 150));
+    const callsRes = await fetch(`${baseUrl}/api/calls`, {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.strictEqual(callsRes.status, 200);
+    const callsJson = (await callsRes.json()) as { calls: Array<{ _id: string; callId: string }> };
+    assert.ok(callsJson.calls.some((c) => c.callId === callId));
+
+    const clearRes = await fetch(
+      `${baseUrl}/api/conversations/${savedJson.conversation._id}/messages`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${aliceToken}` },
+      }
+    );
+    assert.strictEqual(clearRes.status, 200);
+
     console.log('[Verify] ALL END-TO-END TESTS PASSED!');
   } finally {
     for (const s of sockets) {

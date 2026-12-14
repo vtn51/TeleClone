@@ -192,13 +192,13 @@ function ChatsSection({
 }: {
   conversations: Array<{
     _id: string;
-    type: 'private' | 'group';
+    type: 'private' | 'group' | 'saved';
     groupName?: string;
     groupImage?: string;
     participants: Array<{ _id: string; fullName: string; profilePicture?: string }>;
   }>;
   currentUserId: string;
-  onOpen: (c: { _id: string; type: 'private' | 'group' }) => void;
+  onOpen: (c: { _id: string; type: 'private' | 'group' | 'saved' }) => void;
 }) {
   if (conversations.length === 0) return null;
   return (
@@ -209,7 +209,12 @@ function ChatsSection({
       <div className="space-y-1">
         {conversations.map((c) => {
           const other = c.participants.find((p) => p._id !== currentUserId);
-          const name = c.type === 'group' ? c.groupName || 'Group' : other?.fullName || 'Chat';
+          const name =
+            c.type === 'saved'
+              ? 'Saved Messages'
+              : c.type === 'group'
+                ? c.groupName || 'Group'
+                : other?.fullName || 'Chat';
           const img = c.type === 'group' ? c.groupImage : other?.profilePicture;
           return (
             <button
@@ -240,9 +245,9 @@ function MessagesSection({
     content: string;
     createdAt: string;
     senderId: { fullName: string; profilePicture?: string };
-    conversationId: { _id: string; type: 'private' | 'group'; groupName?: string };
+    conversationId: { _id: string; type: 'private' | 'group' | 'saved'; groupName?: string };
   }>;
-  onOpen: (m: { conversationId: { _id: string; type: 'private' | 'group' } }) => void;
+  onOpen: (m: { conversationId: { _id: string; type: 'private' | 'group' | 'saved' } }) => void;
 }) {
   if (messages.length === 0) return null;
   return (

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { Attachment, Conversation, Message, NotificationItem, User } from '@/types';
+import { Attachment, CallLogItem, Conversation, Message, NotificationItem, User } from '@/types';
 
 const baseURL = (import.meta.env.VITE_API_URL as string | undefined) || '/api';
 
@@ -146,6 +146,22 @@ export const conversationApi = {
     );
     return data.conversation;
   },
+  getSavedMessages: async () => {
+    const { data } = await api.post<{ success: boolean; conversation: Conversation }>(
+      '/conversations/saved'
+    );
+    return data.conversation;
+  },
+  pinMessage: async (id: string, messageId: string | null) => {
+    const { data } = await api.patch<{ success: boolean; conversation: Conversation }>(
+      `/conversations/${id}/pin-message`,
+      { messageId }
+    );
+    return data.conversation;
+  },
+  clearMessages: async (id: string) => {
+    await api.delete(`/conversations/${id}/messages`);
+  },
   createGroup: async (formData: FormData) => {
     const { data } = await api.post<{ success: boolean; conversation: Conversation }>(
       '/conversations/group',
@@ -234,8 +250,20 @@ export const messageApi = {
     content?: string;
     replyTo?: string | null;
     attachments?: Attachment[];
+    poll?: {
+      question: string;
+      options: string[];
+      allowsMultipleAnswers?: boolean;
+    };
   }) => {
     const { data } = await api.post<{ success: boolean; message: Message }>('/messages', payload);
+    return data.message;
+  },
+  votePoll: async (id: string, optionIndexes: number[]) => {
+    const { data } = await api.post<{ success: boolean; message: Message }>(
+      `/messages/${id}/vote`,
+      { optionIndexes }
+    );
     return data.message;
   },
   edit: async (id: string, content: string) => {
@@ -295,5 +323,15 @@ export const notificationApi = {
   },
   remove: async (id: string) => {
     await api.delete(`/notifications/${id}`);
+  },
+};
+
+export const callApi = {
+  list: async () => {
+    const { data } = await api.get<{ success: boolean; calls: CallLogItem[] }>('/calls');
+    return data.calls;
+  },
+  remove: async (id: string) => {
+    await api.delete(`/calls/${id}`);
   },
 };

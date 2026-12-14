@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowDown,
   ArrowLeft,
+  BarChart2,
+  Bookmark,
   Check,
   CheckCheck,
   Copy,
@@ -14,17 +17,24 @@ import {
   Loader2,
   MoreHorizontal,
   Paperclip,
+  Phone,
+  PhoneMissed,
+  Pin,
+  PinOff,
+  Plus,
   Reply,
   Search,
   Send,
   Smile,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { conversationApi, messageApi } from '@/services/api';
 import { useAuth } from '@/context/AuthContext';
 import { useSocket } from '@/context/SocketContext';
+import { useCall } from '@/context/CallContext';
 import { Attachment, Conversation, Message } from '@/types';
 import {
   cn,
@@ -71,6 +81,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const { user } = useAuth();
   const { typingMap, emitTypingStart, emitTypingStop, markReadSocket, joinConversation } =
     useSocket();
+  const { startCall } = useCall();
 
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -84,15 +95,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
   const [forwardTargets, setForwardTargets] = useState<string[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState(['', '']);
+  const [pollMultiple, setPollMultiple] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
 
   const isGroup = conversation.type === 'group';
-  const otherUser = !isGroup
-    ? conversation.participants.find((p) => p._id !== user?._id) || conversation.participants[0]
-    : undefined;
+  const isSaved = conversation.type === 'saved';
+  const otherUser =
+    !isGroup && !isSaved
+      ? conversation.participants.find((p) => p._id !== user?._id) || conversation.participants[0]
+      : undefined;
 
   const { data: messagePage, isLoading: loadingMessages } = useQuery({
     queryKey: ['messages', conversation._id, searchTerm],
@@ -362,8 +382,109 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   };
 
+  const handlePinMessage = async (messageId: string | null) => {
+    try {
+      await conversationApi.pinMessage(conversation._id, messageId);
+      queryClient.invalidateQueries({ queryKey: ['conversation', conversation._id] });
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      toast.success(messageId ? 'Message pinned' : 'Message unpinned');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to update pin');
+    }
+  };
+
+  const handleVotePoll = async (msg: Message, optionIndex: number) => {
+    if (!msg.poll || !user) return;
+    const currentSelected = msg.poll.options
+      .map((opt, idx) => (opt.votes.includes(user._id) ? idx : -1))
+      .filter((idx) => idx !== -1);
+
+    let nextIndexes: number[];
+    if (msg.poll.allowsMultipleAnswers) {
+      nextIndexes = currentSelected.includes(optionIndex)
+        ? currentSelected.filter((i) => i !== optionIndex)
+        : [...currentSelected, optionIndex];
+    } else {
+      nextIndexes = currentSelected.includes(optionIndex) ? [] : [optionIndex];
+    }
+
+    try {
+      const updated = await messageApi.votePoll(msg._id, nextIndexes);
+      queryClient.setQueriesData<{ messages: Message[]; hasMore: boolean; nextCursor: string | null }>(
+        { queryKey: ['messages', conversation._id] },
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.map((m) => (m._id === updated._id ? updated : m)),
+          };
+        }
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to vote');
+    }
+  };
+
+  const handleCreatePoll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = pollQuestion.trim();
+    const opts = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (!q || opts.length < 2) {
+      toast.error('Enter a question and at least 2 options');
+      return;
+    }
+    setSending(true);
+    try {
+      const sent = await messageApi.send({
+        conversationId: conversation._id,
+        messageType: 'poll',
+        poll: { question: q, options: opts, allowsMultipleAnswers: pollMultiple },
+      });
+      appendMessageToCache(sent);
+      setPollOpen(false);
+      setPollQuestion('');
+      setPollOptions(['', '']);
+      setPollMultiple(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to create poll');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollDown(distanceFromBottom > 240);
+  };
+
+  const handleDropFiles = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length > 0) {
+      setPendingFiles((prev) => [...prev, ...files]);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const file = item.getAsFile();
+        if (file) pastedFiles.push(file);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      setPendingFiles((prev) => [...prev, ...pastedFiles]);
+    }
+  };
+
   const typingList = typingMap[conversation._id] || [];
   const subtitle = useMemo(() => {
+    if (isSaved) return 'Your personal cloud';
     if (typingList.length > 0) {
       return isGroup
         ? `${typingList.map((t) => t.username).join(', ')} typing...`
@@ -374,16 +495,37 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       return `${conversation.participants.length} members${onlineCount > 0 ? `, ${onlineCount} online` : ''}`;
     }
     return formatLastSeen(otherUser?.lastSeen, otherUser?.isOnline);
-  }, [typingList, isGroup, conversation.participants, otherUser]);
+  }, [isSaved, typingList, isGroup, conversation.participants, otherUser]);
 
-  const title = isGroup
-    ? conversation.groupName || 'Group Chat'
-    : otherUser?.fullName || 'Private Chat';
+  const title = isSaved
+    ? 'Saved Messages'
+    : isGroup
+      ? conversation.groupName || 'Group Chat'
+      : otherUser?.fullName || 'Private Chat';
 
   const avatarSrc = isGroup ? conversation.groupImage : otherUser?.profilePicture;
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-background">
+    <div
+      className="relative flex h-full w-full flex-col overflow-hidden bg-background"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDragging) setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false);
+      }}
+      onDrop={handleDropFiles}
+    >
+      {isDragging && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed border-[#3390EC] bg-[#3390EC]/10 backdrop-blur-xs">
+          <div className="rounded-2xl bg-card px-6 py-4 text-center shadow-lg">
+            <Paperclip className="mx-auto mb-2 h-7 w-7 text-[#3390EC]" />
+            <p className="text-sm font-semibold">Drop files to attach</p>
+          </div>
+        </div>
+      )}
+
       {/* Chat Header */}
       <header className="flex shrink-0 items-center gap-2 border-b border-border bg-background px-3 py-2.5 sm:px-4">
         <Button
@@ -401,18 +543,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           onClick={onToggleDetails}
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >
-          <UserAvatar
-            name={title}
-            src={avatarSrc}
-            isOnline={!isGroup && otherUser?.isOnline}
-            size="sm"
-          />
+          {isSaved ? (
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#3390EC] text-white">
+              <Bookmark className="h-4 w-4" />
+            </div>
+          ) : (
+            <UserAvatar
+              name={title}
+              src={avatarSrc}
+              isOnline={!isGroup && otherUser?.isOnline}
+              size="sm"
+            />
+          )}
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-semibold sm:text-base">{title}</h2>
             <p
               className={cn(
                 'truncate text-xs',
-                typingList.length > 0 || (!isGroup && otherUser?.isOnline)
+                typingList.length > 0 || (!isGroup && !isSaved && otherUser?.isOnline)
                   ? 'font-medium text-[#3390EC]'
                   : 'text-muted-foreground'
               )}
@@ -423,6 +571,26 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         </button>
 
         <div className="flex items-center gap-1">
+          {!isGroup && !isSaved && otherUser && (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void startCall(otherUser, conversation._id, 'voice')}
+                title="Voice call"
+              >
+                <Phone className="h-5 w-5 text-muted-foreground hover:text-[#3390EC]" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void startCall(otherUser, conversation._id, 'video')}
+                title="Video call"
+              >
+                <Video className="h-5 w-5 text-muted-foreground hover:text-[#3390EC]" />
+              </Button>
+            </>
+          )}
           <Button
             variant="ghost"
             size="icon"
@@ -444,6 +612,37 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </Button>
         </div>
       </header>
+
+      {/* Pinned Message Banner */}
+      {conversation.pinnedMessage && !conversation.pinnedMessage.isDeletedForEveryone && (
+        <div className="flex items-center gap-3 border-b border-border bg-secondary/40 px-4 py-1.5">
+          <div className="h-7 w-0.5 rounded-full bg-[#3390EC]" />
+          <button
+            type="button"
+            onClick={() => {
+              const target = document.getElementById(`msg-${conversation.pinnedMessage?._id}`);
+              target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }}
+            className="min-w-0 flex-1 text-left"
+          >
+            <p className="flex items-center gap-1 text-[11px] font-semibold text-[#3390EC]">
+              <Pin className="h-3 w-3" /> Pinned Message
+            </p>
+            <p className="truncate text-xs text-muted-foreground">
+              {conversation.pinnedMessage.content || `[${conversation.pinnedMessage.messageType}]`}
+            </p>
+          </button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6 text-muted-foreground"
+            title="Unpin message"
+            onClick={() => void handlePinMessage(null)}
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
 
       {/* In-Chat Search Bar */}
       {searchOpen && (
@@ -471,7 +670,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       )}
 
       {/* Message List */}
-      <div className="telegram-chat-bg flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+      <div
+        ref={messagesContainerRef}
+        onScroll={handleMessagesScroll}
+        className="telegram-chat-bg relative flex-1 overflow-y-auto px-3 py-4 sm:px-6"
+      >
         {messagePage?.hasMore && !searchTerm && (
           <div className="mb-4 flex justify-center">
             <Button
@@ -523,6 +726,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   )}
 
                   <div
+                    id={`msg-${msg._id}`}
                     className={cn(
                       'group flex items-end gap-2',
                       isOwn ? 'justify-end' : 'justify-start'
@@ -558,6 +762,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                           }}
                           onDelete={(scope) => handleDeleteMessage(msg._id, scope)}
                           onReact={(emoji) => handleReactMessage(msg._id, emoji)}
+                          isPinned={conversation.pinnedMessage?._id === msg._id}
+                          onTogglePin={() =>
+                            void handlePinMessage(
+                              conversation.pinnedMessage?._id === msg._id ? null : msg._id
+                            )
+                          }
                         />
                       </div>
                     )}
@@ -602,6 +812,108 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
                       {msg.isDeletedForEveryone ? (
                         <p className="text-sm italic opacity-70">This message was deleted</p>
+                      ) : msg.messageType === 'call' ? (
+                        <div className="flex items-center gap-3 py-0.5">
+                          <div
+                            className={cn(
+                              'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white',
+                              msg.callInfo?.status === 'missed' || msg.callInfo?.status === 'declined'
+                                ? 'bg-rose-500'
+                                : 'bg-[#3390EC]'
+                            )}
+                          >
+                            {msg.callInfo?.status === 'missed' ? (
+                              <PhoneMissed className="h-4 w-4" />
+                            ) : msg.callInfo?.callType === 'video' ? (
+                              <Video className="h-4 w-4" />
+                            ) : (
+                              <Phone className="h-4 w-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium">{msg.content}</p>
+                            {!isGroup && !isSaved && otherUser && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void startCall(
+                                    otherUser,
+                                    conversation._id,
+                                    msg.callInfo?.callType || 'voice'
+                                  )
+                                }
+                                className="text-xs font-medium text-[#3390EC] hover:underline dark:text-sky-300"
+                              >
+                                Call back
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ) : msg.messageType === 'poll' && msg.poll ? (
+                        <div className="min-w-[230px] space-y-2.5 py-0.5 sm:min-w-[270px]">
+                          <div>
+                            <p className="text-sm font-semibold leading-snug">{msg.poll.question}</p>
+                            <p className="text-[11px] opacity-70">
+                              {msg.poll.allowsMultipleAnswers ? 'Multiple choice poll' : 'Poll'}
+                            </p>
+                          </div>
+                          {(() => {
+                            const totalVotes = msg.poll.options.reduce(
+                              (sum, o) => sum + o.votes.length,
+                              0
+                            );
+                            const userVotedAny = msg.poll.options.some((o) =>
+                              o.votes.includes(user?._id || '')
+                            );
+                            return (
+                              <>
+                                <div className="space-y-1.5">
+                                  {msg.poll.options.map((opt, oIdx) => {
+                                    const voted = opt.votes.includes(user?._id || '');
+                                    const pct =
+                                      totalVotes > 0
+                                        ? Math.round((opt.votes.length / totalVotes) * 100)
+                                        : 0;
+                                    return (
+                                      <button
+                                        key={oIdx}
+                                        type="button"
+                                        onClick={() => void handleVotePoll(msg, oIdx)}
+                                        className={cn(
+                                          'relative w-full overflow-hidden rounded-xl border px-3 py-2 text-left text-xs transition-colors',
+                                          voted
+                                            ? 'border-[#3390EC] bg-[#3390EC]/10'
+                                            : 'border-black/10 hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10'
+                                        )}
+                                      >
+                                        {userVotedAny && (
+                                          <span
+                                            className="absolute inset-y-0 left-0 bg-[#3390EC]/20 transition-all duration-300"
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        )}
+                                        <span className="relative flex items-center justify-between gap-2">
+                                          <span className="flex items-center gap-1.5 font-medium">
+                                            {voted && <Check className="h-3.5 w-3.5 text-[#3390EC]" />}
+                                            {opt.text}
+                                          </span>
+                                          {userVotedAny && (
+                                            <span className="text-[11px] font-semibold opacity-80">
+                                              {pct}%
+                                            </span>
+                                          )}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <p className="text-[11px] opacity-70">
+                                  {totalVotes} {totalVotes === 1 ? 'vote' : 'votes'}
+                                </p>
+                              </>
+                            );
+                          })()}
+                        </div>
                       ) : (
                         <>
                           {/* Attachments */}
@@ -757,6 +1069,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                           }}
                           onDelete={(scope) => handleDeleteMessage(msg._id, scope)}
                           onReact={(emoji) => handleReactMessage(msg._id, emoji)}
+                          isPinned={conversation.pinnedMessage?._id === msg._id}
+                          onTogglePin={() =>
+                            void handlePinMessage(
+                              conversation.pinnedMessage?._id === msg._id ? null : msg._id
+                            )
+                          }
                         />
                       </div>
                     )}
@@ -768,6 +1086,20 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
         )}
       </div>
+
+      {/* Scroll-to-Bottom Button */}
+      {showScrollDown && (
+        <Button
+          type="button"
+          size="icon"
+          variant="secondary"
+          onClick={() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })}
+          className="absolute bottom-20 right-5 z-30 h-10 w-10 rounded-full border border-border shadow-lg"
+          title="Scroll to bottom"
+        >
+          <ArrowDown className="h-4 w-4" />
+        </Button>
+      )}
 
       {/* Reply / Edit Banner */}
       {(replyTo || editingMsg) && (
@@ -868,10 +1200,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           <Paperclip className="h-5 w-5" />
         </Button>
 
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={() => setPollOpen(true)}
+          className="text-muted-foreground"
+          title="Create poll"
+        >
+          <BarChart2 className="h-5 w-5" />
+        </Button>
+
         <textarea
           rows={1}
           value={text}
           onChange={(e) => handleTypingChange(e.target.value)}
+          onPaste={handlePaste}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
@@ -928,7 +1272,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 c.type === 'private'
                   ? c.participants.find((p) => p._id !== user?._id)
                   : null;
-              const label = c.type === 'group' ? c.groupName || 'Group' : other?.fullName || 'User';
+              const label =
+                c.type === 'saved'
+                  ? 'Saved Messages'
+                  : c.type === 'group'
+                    ? c.groupName || 'Group'
+                    : other?.fullName || 'User';
               const checked = forwardTargets.includes(c._id);
               return (
                 <button
@@ -969,6 +1318,83 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </Button>
         </DialogContent>
       </Dialog>
+
+      {/* Create Poll Dialog */}
+      <Dialog open={pollOpen} onOpenChange={setPollOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Create Poll</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreatePoll} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Question
+              </label>
+              <Input
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value)}
+                placeholder="Ask a question..."
+                required
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Options
+              </label>
+              {pollOptions.map((opt, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <Input
+                    value={opt}
+                    onChange={(e) =>
+                      setPollOptions((prev) =>
+                        prev.map((item, i) => (i === idx ? e.target.value : item))
+                      )
+                    }
+                    placeholder={`Option ${idx + 1}`}
+                  />
+                  {pollOptions.length > 2 && (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      onClick={() =>
+                        setPollOptions((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              ))}
+              {pollOptions.length < 10 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPollOptions((prev) => [...prev, ''])}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Option
+                </Button>
+              )}
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={pollMultiple}
+                onChange={(e) => setPollMultiple(e.target.checked)}
+                className="h-4 w-4 accent-[#3390EC]"
+              />
+              Allow multiple answers
+            </label>
+
+            <Button type="submit" className="w-full" disabled={sending}>
+              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Send Poll'}
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
@@ -982,6 +1408,8 @@ interface MessageActionsMenuProps {
   onCopy: () => void;
   onDelete: (scope: 'me' | 'everyone') => Promise<void>;
   onReact: (emoji: string) => Promise<void>;
+  isPinned: boolean;
+  onTogglePin: () => void;
 }
 
 const MessageActionsMenu: React.FC<MessageActionsMenuProps> = ({
@@ -993,6 +1421,8 @@ const MessageActionsMenu: React.FC<MessageActionsMenuProps> = ({
   onCopy,
   onDelete,
   onReact,
+  isPinned,
+  onTogglePin,
 }) => {
   const [open, setOpen] = useState(false);
 
@@ -1025,6 +1455,10 @@ const MessageActionsMenu: React.FC<MessageActionsMenuProps> = ({
         </div>
         <DropdownMenuItem onClick={onReply}>
           <Reply className="h-4 w-4" /> Reply
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onTogglePin}>
+          {isPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+          {isPinned ? 'Unpin Message' : 'Pin Message'}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onForward}>
           <Forward className="h-4 w-4" /> Forward

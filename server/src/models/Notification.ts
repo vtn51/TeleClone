@@ -6,6 +6,7 @@ export type NotificationType =
   | 'group_add'
   | 'group_admin'
   | 'reaction'
+  | 'call'
   | 'system';
 
 export interface INotification extends Document {
@@ -29,7 +30,7 @@ const notificationSchema = new Schema<INotification>(
     },
     type: {
       type: String,
-      enum: ['message', 'mention', 'group_add', 'group_admin', 'reaction', 'system'],
+      enum: ['message', 'mention', 'group_add', 'group_admin', 'reaction', 'call', 'system'],
       required: true,
     },
     conversationId: {

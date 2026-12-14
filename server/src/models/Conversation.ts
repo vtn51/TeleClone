@@ -11,6 +11,7 @@ export interface IConversation extends Document {
   admins: Types.ObjectId[];
   createdBy: Types.ObjectId;
   lastMessage?: Types.ObjectId;
+  pinnedMessage?: Types.ObjectId;
   lastMessageAt: Date;
   pinnedBy: Types.ObjectId[];
   archivedBy: Types.ObjectId[];
@@ -25,7 +26,7 @@ const conversationSchema = new Schema<IConversation>(
   {
     type: {
       type: String,
-      enum: ['private', 'group'],
+      enum: ['private', 'group', 'saved'],
       required: true,
       default: 'private',
     },
@@ -63,6 +64,10 @@ const conversationSchema = new Schema<IConversation>(
       required: true,
     },
     lastMessage: {
+      type: Schema.Types.ObjectId,
+      ref: 'Message',
+    },
+    pinnedMessage: {
       type: Schema.Types.ObjectId,
       ref: 'Message',
     },
